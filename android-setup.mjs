@@ -8,7 +8,7 @@ run('node build-web.mjs');
 if (!existsSync('android')) run('npx cap add android');
 
 // Icon + splash: generated only if you have put your artwork in assets/
-if (existsSync('assets/icon-only.png') || existsSync('assets/icon-foreground.png')) {
+if (existsSync('assets')) {
   run('npx capacitor-assets generate --android');
 }
 
