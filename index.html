@@ -1,0 +1,385 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>ri-da</title>
+<link rel="stylesheet" href="vendor/fonts.css">
+<style>
+:root{
+  --ink:#670a36; --deep:#240513; --band:#b5607e; --paper:#ffe8ef; --dim:#f0aec5; --accent:#ff6f9c; --muted:#a8456f;
+  --serif:"Source Serif 4",Georgia,"Times New Roman",serif;
+  color-scheme:dark; box-sizing:border-box;
+  padding-top:env(safe-area-inset-top,0px); padding-bottom:env(safe-area-inset-bottom,0px);
+}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*,*::before,*::after{box-sizing:inherit}
+html,body{height:100%;margin:0;background:var(--ink);color:var(--paper);font-family:var(--serif)}
+button{font:inherit;color:inherit;cursor:pointer}
+:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+
+/* ---------- Import screen: exactly one screen ---------- */
+#home{height:100%;display:grid;grid-template-rows:1fr;overflow:hidden}
+#home::after{content:"";position:fixed;inset:0;pointer-events:none;background:repeating-linear-gradient(0deg,rgba(255,255,255,.07) 0 1px,transparent 1px 3px)}
+main{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:clamp(.4rem,1.6dvh,1rem);padding:0 1rem;min-height:0}
+.romaji{font-style:italic;letter-spacing:.42em;margin:0;font-size:clamp(.85rem,2.6dvh,1.5rem);padding-left:.42em;color:var(--dim)}
+.kanji{font-family:"Noto Serif JP","Hiragino Mincho ProN","Yu Mincho",serif;font-weight:900;margin:0;line-height:1.05;font-size:clamp(3.2rem,min(17dvh,24vw),10rem);letter-spacing:.02em}
+#drop{width:min(92vw,640px);border:2px dashed var(--dim);padding:clamp(.9rem,4dvh,2.4rem) 1rem;text-align:center;cursor:pointer;margin-top:clamp(.3rem,1.5dvh,1rem);transition:background .2s,border-color .2s}
+#drop.over{background:rgba(255,111,156,.16);border-color:var(--accent)}
+#drop strong{display:block;font-size:clamp(1.15rem,4.4vw,1.9rem);font-weight:600;overflow-wrap:anywhere}
+#drop small{display:block;margin-top:.3rem;font-size:clamp(.85rem,2.6vw,1.1rem)}
+#err{min-height:1.2em;margin:0;color:#ffc2d4;font-size:.95rem;text-align:center}
+#go{border:0;background:var(--accent);color:#3a0220;font-weight:600;letter-spacing:.14em;font-size:clamp(1.1rem,3.4vw,1.5rem);padding:.7rem 2.2rem}
+#go:disabled{background:var(--muted);color:rgba(255,232,239,.55);cursor:not-allowed}
+
+/* ---------- Reader ---------- */
+#reader{position:fixed;inset:0;background:var(--deep);display:none;z-index:10}
+body.reading #reader{display:block}
+body.reading #home{display:none}
+#scroller{position:absolute;inset:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;touch-action:manipulation;-webkit-overflow-scrolling:touch}
+#stage{min-height:100%;display:flex;flex-direction:column;justify-content:center}
+body.scrollmode #stage{justify-content:flex-start}
+.pg{width:100%;position:relative}
+.pg.empty{min-height:70dvh}
+.pg img,.pg svg,.pg canvas{display:block;max-width:100%;height:auto;margin:0 auto}
+.pg.txt{max-width:42rem;margin:0 auto;padding:4.5rem 1.25rem 5rem;font-size:1.1rem;line-height:1.75;overflow-wrap:break-word}
+.pg.txt img{margin:1.2rem auto}
+.pg.txt a{color:var(--accent);cursor:pointer;text-decoration:underline}
+.pg.txt [id]{scroll-margin-top:4.5rem}
+.pg.txt h1,.pg.txt h2,.pg.txt h3{line-height:1.25}
+body.scrollmode .pg.txt{border-bottom:1px dashed var(--muted)}
+.bar{position:fixed;left:0;right:0;z-index:12;display:flex;align-items:center;gap:.55rem;background:rgba(74,6,38,.9);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);transition:transform .25s}
+#top{top:0;padding:calc(.5rem + env(safe-area-inset-top,0px)) .8rem .5rem}
+#bottom{bottom:0;padding:.5rem .8rem calc(.5rem + env(safe-area-inset-bottom,0px))}
+body.nochrome #top{transform:translateY(-100%)}
+body.nochrome #bottom{transform:translateY(100%)}
+.bar button{background:transparent;border:1px solid var(--dim);padding:.35rem .75rem;white-space:nowrap}
+.bar button:hover{background:rgba(255,111,156,.2)}
+.bar button.icon{font-size:1.3rem;line-height:1;padding:.3rem .85rem}
+#title{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-style:italic}
+#slider{flex:1;min-width:0;accent-color:var(--accent)}
+#count{min-width:5.5ch;text-align:center;font-variant-numeric:tabular-nums}
+@media (max-width:520px){.bar{gap:.35rem;padding-left:.5rem;padding-right:.5rem}.bar button{padding:.35rem .5rem;font-size:.9rem}#top #title{display:none}#top{justify-content:space-between}}
+#toast{position:fixed;left:50%;bottom:calc(1.2rem + env(safe-area-inset-bottom,0px));transform:translateX(-50%);z-index:13;background:rgba(74,6,38,.94);border:1px solid var(--dim);padding:.5rem 1rem;opacity:0;pointer-events:none;transition:opacity .25s;max-width:90vw;text-align:center}
+#toast.on{opacity:1}
+@media (prefers-reduced-motion:reduce){.bar,#toast{transition:none}}
+</style>
+</head>
+<body>
+
+<section id="home">
+  <main>
+    <p class="romaji">do ku . sho .</p>
+    <h1 class="kanji" lang="ja">読書</h1>
+    <p class="romaji">rī. dā.</p>
+    <div id="drop" role="button" tabindex="0" aria-label="Choose a CBZ, EPUB or PDF file">
+      <strong id="dropMain">Drop a .cbz, .epub or .pdf</strong>
+      <small id="dropSub">or tap to choose a file</small>
+    </div>
+    <p id="err" role="alert"></p>
+    <button id="go" disabled>Open</button>
+    <input id="file" type="file" accept=".cbz,.epub,.pdf,.zip,application/pdf,application/epub+zip,application/vnd.comicbook+zip" hidden>
+  </main>
+</section>
+
+<section id="reader" aria-label="Reader">
+  <div id="scroller"><div id="stage"></div></div>
+  <div class="bar" id="top">
+    <button id="close" class="icon" aria-label="Close book">✕</button>
+    <button id="back" hidden title="Go back to where you were (B)">↩ Back</button>
+    <span id="title"></span>
+    <button id="dir" title="Reading direction">L→R</button>
+    <button id="mode" title="Switch between page and scroll reading">Scroll</button>
+    <button id="hide" title="Hide controls (H)">Hide UI</button>
+    <button id="fs" title="Full screen (F)">Full screen</button>
+  </div>
+  <div id="toast" role="status"></div>
+  <div class="bar" id="bottom">
+    <button id="prev" class="icon" aria-label="Previous page">‹</button>
+    <input id="slider" type="range" min="1" max="1" value="1" aria-label="Page">
+    <span id="count">1 / 1</span>
+    <button id="next" class="icon" aria-label="Next page">›</button>
+  </div>
+</section>
+
+<script src="vendor/jszip.min.js"></script>
+<script src="vendor/pdf.min.js"></script>
+<script>
+if(window.pdfjsLib)pdfjsLib.GlobalWorkerOptions.workerSrc='vendor/pdf.worker.min.js';
+const $=s=>document.querySelector(s);
+const MIME={jpg:'image/jpeg',jpeg:'image/jpeg',png:'image/png',gif:'image/gif',webp:'image/webp',avif:'image/avif',svg:'image/svg+xml',bmp:'image/bmp'};
+const ext=n=>(n.split('.').pop()||'').toLowerCase();
+const nat=(a,b)=>a.localeCompare(b,undefined,{numeric:true,sensitivity:'base'});
+let pdfDoc=null,zip=null,pages=[],cur=0,mode='page',rtl=false,picked=null,cache=new Map(),token=0,io=null;
+
+
+/* ---------- import ---------- */
+const drop=$('#drop'),fileIn=$('#file'),go=$('#go'),err=$('#err');
+function pick(f){
+  err.textContent='';
+  if(!f)return;
+  if(!/\.(cbz|zip|epub|pdf)$/i.test(f.name)){err.textContent='That file isn’t a .cbz, .epub or .pdf. Choose another.';return}
+  picked=f;go.disabled=false;
+  $('#dropMain').textContent=f.name;$('#dropSub').textContent='tap to choose a different file';
+}
+drop.onclick=()=>fileIn.click();
+drop.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();fileIn.click()}};
+fileIn.onchange=()=>pick(fileIn.files[0]);
+['dragenter','dragover'].forEach(t=>addEventListener(t,e=>{e.preventDefault();drop.classList.add('over')}));
+['dragleave','drop'].forEach(t=>addEventListener(t,e=>{e.preventDefault();drop.classList.remove('over')}));
+addEventListener('drop',e=>pick(e.dataTransfer.files[0]));
+go.onclick=async()=>{
+  if(!picked)return;
+  go.disabled=true;go.textContent='Opening…';err.textContent='';
+  try{await openFile(picked)}
+  catch(e){err.textContent='Couldn’t open that file. It may be damaged or not a valid archive.';console.error(e)}
+  go.textContent='Open';go.disabled=false;
+};
+
+/* ---------- parsing ---------- */
+function resolve(base,h){
+  try{h=decodeURIComponent(h.split('#')[0])}catch(e){h=h.split('#')[0]}
+  const out=[];(base+h).split('/').forEach(p=>{if(p==='..')out.pop();else if(p&&p!=='.')out.push(p)});
+  return out.join('/');
+}
+const dirOf=p=>p.includes('/')?p.replace(/[^/]*$/,''):'';
+async function openFile(f){
+  const isPdf=/\.pdf$/i.test(f.name);
+  pdfDoc=null;
+  if(isPdf){
+    if(!window.pdfjsLib)throw new Error('pdf.js missing');
+    pdfDoc=await pdfjsLib.getDocument({data:new Uint8Array(await f.arrayBuffer()),cMapUrl:'vendor/cmaps/',cMapPacked:true,standardFontDataUrl:'vendor/standard_fonts/'}).promise;zip=null;
+  }else zip=await JSZip.loadAsync(f);
+  let title=f.name.replace(/\.[^.]+$/,'');
+  if(isPdf){
+    pages=Array.from({length:pdfDoc.numPages},(_,i)=>({kind:'pdf',n:i+1}));
+  }else if(zip.file('META-INF/container.xml')){
+    const dp=new DOMParser();
+    const cx=dp.parseFromString(await zip.file('META-INF/container.xml').async('text'),'text/xml');
+    const opfPath=cx.getElementsByTagName('rootfile')[0].getAttribute('full-path');
+    const opf=dp.parseFromString(await zip.file(opfPath).async('text'),'text/xml');
+    const base=dirOf(opfPath),man={};
+    [...opf.getElementsByTagName('item')].forEach(it=>man[it.getAttribute('id')]=it.getAttribute('href'));
+    pages=[...opf.getElementsByTagName('itemref')].map(r=>man[r.getAttribute('idref')]).filter(Boolean)
+      .map(h=>({kind:'doc',path:resolve(base,h)}));
+    const t=opf.getElementsByTagNameNS('*','title')[0];
+    if(t&&t.textContent.trim())title=t.textContent.trim();
+  }else{
+    pages=Object.keys(zip.files).filter(n=>!zip.files[n].dir&&!/(^|\/)(__MACOSX|\.)/.test(n)&&MIME[ext(n)]).sort(nat)
+      .map(n=>({kind:'img',path:n}));
+  }
+  if(!pages.length)throw new Error('empty');
+  $('#title').textContent=title;
+  cur=0;cache=new Map();
+  document.body.classList.add('reading');document.body.classList.remove('nochrome');
+  $('#slider').max=pages.length;
+  render();
+}
+function blobUrl(path){
+  if(!cache.has(path)){
+    let f=zip.file(path);
+    if(!f){try{f=zip.file(decodeURIComponent(path))}catch(e){}}
+    cache.set(path,f?f.async('blob').then(b=>URL.createObjectURL(new Blob([b],{type:MIME[ext(path)]||'application/octet-stream'}))):Promise.resolve(''));
+  }
+  return cache.get(path);
+}
+const fill=(el,i)=>el._p||(el._p=fill0(el,i));
+async function fill0(el,i){
+  const p=pages[i];
+  if(p.kind==='pdf'){
+    const pg=await pdfDoc.getPage(p.n),w=Math.min(Math.max(sc.clientWidth,320),1600),dpr=Math.min(devicePixelRatio||1,2);
+    const vp=pg.getViewport({scale:w/pg.getViewport({scale:1}).width*dpr});
+    const c=document.createElement('canvas');c.width=vp.width;c.height=vp.height;c.style.width='100%';c.style.height='auto';
+    el.append(c);el.classList.remove('empty');
+    await pg.render({canvasContext:c.getContext('2d'),viewport:vp}).promise;return;
+  }
+  if(p.kind==='img'){
+    const im=new Image();im.alt='Page '+(i+1);im.decoding='async';
+    im.src=await blobUrl(p.path);el.append(im);el.classList.remove('empty');return;
+  }
+  const f=zip.file(p.path);if(!f){el.textContent='Missing chapter.';return}
+  const txt=await f.async('text'),dp=new DOMParser();
+  let d=dp.parseFromString(txt,'application/xhtml+xml');
+  if(d.querySelector('parsererror'))d=dp.parseFromString(txt,'text/html');
+  d.querySelectorAll('script,style,link,meta,title,iframe,object,embed,form,base').forEach(n=>n.remove());
+  const body=d.body||d.documentElement,dir=dirOf(p.path);
+  body.querySelectorAll('*').forEach(n=>{[...n.attributes].forEach(a=>{if(/^on/i.test(a.name)||/^\s*javascript:/i.test(a.value))n.removeAttribute(a.name)})});
+  const jobs=[];
+  body.querySelectorAll('img,image').forEach(n=>{
+    const s=n.getAttribute('src')||n.getAttribute('href')||n.getAttribute('xlink:href');
+    const im=document.createElement('img');im.alt=n.getAttribute('alt')||'';
+    const host=n.localName==='image'&&n.closest('svg')?n.closest('svg'):n;
+    host.replaceWith(im);
+    if(s&&!/^(data:|https?:)/i.test(s))jobs.push(blobUrl(resolve(dir,s)).then(u=>{im.src=u}));
+    else if(s)im.src=s;
+  });
+  await Promise.all(jobs);
+  const art=body.textContent.trim().length<25&&body.querySelector('img');
+  el.classList.add(art?'art':'txt');el.classList.remove('empty');
+  [...body.childNodes].forEach(n=>el.append(document.importNode(n,true)));
+  el.querySelectorAll('a').forEach(a=>{
+    const h=a.getAttribute('href')||'';
+    if(/^https?:/i.test(h)){a.target='_blank';a.rel='noopener noreferrer'}
+    else if(/^(mailto|tel):/i.test(h)){}
+    else if(h){
+      const hi=h.indexOf('#');
+      a.dataset.path=(hi===0||p.kind!=='doc')?(p.path||''):resolve(dir,h);
+      a.dataset.frag=hi>=0?h.slice(hi+1):'';
+      a.removeAttribute('href');a.tabIndex=0;a.setAttribute('role','link');
+    }else a.removeAttribute('href');
+  });
+}
+
+/* ---------- rendering ---------- */
+const sc=$('#scroller'),stage=$('#stage');
+function render(){
+  token++;if(io)io.disconnect();
+  stage.innerHTML='';
+  document.body.classList.toggle('scrollmode',mode==='scroll');
+  $('#mode').textContent=mode==='scroll'?'Page':'Scroll';
+  if(mode==='page'){showPage(cur)}
+  else{
+    io=new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting){io.unobserve(e.target);fill(e.target,+e.target.dataset.i)}}),{root:sc,rootMargin:'200% 0px'});
+    pages.forEach((_,i)=>{const d=document.createElement('div');d.className='pg empty';d.dataset.i=i;stage.append(d);io.observe(d)});
+    stage.children[cur].scrollIntoView();
+  }
+  ui();
+}
+async function showPage(i){
+  const t=token;stage.innerHTML='';
+  const d=document.createElement('div');d.className='pg empty';d.dataset.i=i;stage.append(d);
+  sc.scrollTop=0;
+  await fill(d,i);
+  if(t!==token)return;
+  if(pages[i+1]&&pages[i+1].kind==='img')blobUrl(pages[i+1].path);
+}
+function ui(){
+  $('#slider').value=cur+1;$('#count').textContent=(cur+1)+' / '+pages.length;
+}
+function go_(n){
+  n=Math.max(0,Math.min(pages.length-1,n));
+  if(mode==='page'){if(n===cur)return;cur=n;token++;showPage(cur)}
+  else{cur=n;stage.children[n].scrollIntoView()}
+  ui();
+}
+let tick=false;
+sc.addEventListener('scroll',()=>{
+  if(mode!=='scroll'||tick)return;tick=true;
+  requestAnimationFrame(()=>{
+    tick=false;const line=sc.getBoundingClientRect().top+sc.clientHeight*.35;
+    const kids=stage.children;
+    for(let i=0;i<kids.length;i++){if(kids[i].getBoundingClientRect().bottom>line){if(i!==cur){cur=i;ui()}break}}
+  });
+});
+
+/* ---------- controls ---------- */
+const step=d=>go_(cur+(rtl?-d:d));
+$('#next').onclick=()=>step(1);$('#prev').onclick=()=>step(-1);
+$('#slider').oninput=e=>go_(+e.target.value-1);
+$('#mode').onclick=()=>{mode=mode==='page'?'scroll':'page';render()};
+$('#dir').onclick=()=>{rtl=!rtl;$('#dir').textContent=rtl?'R→L':'L→R';$('#slider').style.direction=rtl?'rtl':'ltr'};
+$('#close').onclick=()=>{
+  if(document.fullscreenElement)document.exitFullscreen();
+  document.body.classList.remove('reading');
+  backStack=[];updBack();
+  stage.innerHTML='';cache.forEach(p=>p.then(u=>u&&URL.revokeObjectURL(u)));cache=new Map();zip=null;pages=[];if(pdfDoc){pdfDoc.destroy();pdfDoc=null}
+};
+/* internal links: chapters, footnotes, back-references */
+function jumpFrag(frag){
+  const el=stage.children[mode==='page'?0:cur];if(!el)return;
+  const t=[...el.querySelectorAll('[id],[name]')].find(x=>x.id===frag||x.getAttribute('name')===frag);
+  if(t)t.scrollIntoView();
+}
+let backStack=[];
+function updBack(){$('#back').hidden=!backStack.length}
+function here(){const el=stage.children[mode==='page'?0:cur];return{n:cur,off:mode==='page'?sc.scrollTop:(el?sc.scrollTop-el.offsetTop:0)}}
+async function goBack(){
+  const h=backStack.pop();updBack();if(!h)return;
+  if(mode==='page'){if(h.n!==cur){cur=h.n;token++;await showPage(cur)}sc.scrollTop=h.off;setTimeout(()=>{sc.scrollTop=h.off},250)}
+  else{cur=h.n;const el=stage.children[h.n];await fill(el,h.n);sc.scrollTop=el.offsetTop+h.off;setTimeout(()=>{sc.scrollTop=el.offsetTop+h.off},250)}
+  ui();
+}
+$('#back').onclick=goBack;
+async function followLink(path,frag){
+  const n=pages.findIndex(p=>p.path===path);
+  if(n<0){toast('That link points outside the book’s reading order.');return}
+  backStack.push(here());if(backStack.length>50)backStack.shift();updBack();
+  try{frag=decodeURIComponent(frag)}catch(e){}
+  if(mode==='page'){if(n!==cur){cur=n;token++;await showPage(cur)}else if(!frag)sc.scrollTop=0}
+  else{cur=n;const el=stage.children[n];await fill(el,n);el.scrollIntoView()}
+  ui();
+  if(frag){jumpFrag(frag);setTimeout(()=>jumpFrag(frag),250)}
+}
+sc.addEventListener('click',e=>{
+  const a=e.target.closest('a[data-path]');
+  if(a){e.preventDefault();followLink(a.dataset.path,a.dataset.frag)}
+});
+sc.addEventListener('keydown',e=>{
+  const a=e.target.closest&&e.target.closest('a[data-path]');
+  if(a&&e.key==='Enter'){e.preventDefault();followLink(a.dataset.path,a.dataset.frag)}
+});
+sc.addEventListener('click',e=>{
+  if(e.target.closest('a'))return;
+  if(String(getSelection()))return;
+  const x=e.clientX/innerWidth;
+  if(mode==='page'&&x<.28)step(-1);
+  else if(mode==='page'&&x>.72)step(1);
+});
+sc.addEventListener('dblclick',e=>{
+  if(e.target.closest('a'))return;
+  const x=e.clientX/innerWidth;
+  if(mode==='page'&&(x<.28||x>.72))return;
+  getSelection().removeAllRanges();
+  document.body.classList.toggle('nochrome');
+});
+const fsEl=document.documentElement;
+const FSMSG='Full screen is blocked in this view. Open the page in its own browser tab to use it.';
+function toggleFS(){
+  const on=document.fullscreenElement||document.webkitFullscreenElement;
+  const rq=fsEl.requestFullscreen||fsEl.webkitRequestFullscreen,ex=document.exitFullscreen||document.webkitExitFullscreen;
+  try{
+    if(on){if(ex)ex.call(document);return}
+    if(!rq)return toast(FSMSG);
+    const r=rq.call(fsEl);
+    if(r&&r.catch)r.catch(()=>toast(FSMSG));
+  }catch(e){toast(FSMSG)}
+}
+$('#fs').onclick=toggleFS;
+let tt;function toast(m){const t=$('#toast');t.textContent=m;t.classList.add('on');clearTimeout(tt);tt=setTimeout(()=>t.classList.remove('on'),2800)}
+function hideUI(){document.body.classList.add('nochrome');toast('Double-tap the middle of the screen or press H to show controls')}
+$('#hide').onclick=hideUI;
+['fullscreenchange','webkitfullscreenchange'].forEach(t=>document.addEventListener(t,()=>{$('#fs').textContent=(document.fullscreenElement||document.webkitFullscreenElement)?'Exit full screen':'Full screen'}));
+addEventListener('keydown',e=>{
+  if(!document.body.classList.contains('reading')||e.target.matches('input[type=range]')&&/Arrow/.test(e.key))return;
+  if(e.key==='ArrowRight')step(1);
+  else if(e.key==='ArrowLeft')step(-1);
+  else if(e.key==='b'||e.key==='B'){if(backStack.length)goBack()}
+  else if(e.key==='f'||e.key==='F')toggleFS();
+  else if(e.key==='h'||e.key==='H'){if(document.body.classList.contains('nochrome'))document.body.classList.remove('nochrome');else hideUI()}
+  else if(e.key==='Escape'&&!document.fullscreenElement)$('#close').click();
+  else if(mode==='page'&&(e.key===' '||e.key==='PageDown')&&sc.scrollTop+sc.clientHeight>=sc.scrollHeight-4){e.preventDefault();step(1)}
+});
+
+/* ---------- Android (Capacitor) integration: does nothing in a normal browser ---------- */
+(function(){
+  const C=window.Capacitor;
+  if(!C||!C.isNativePlatform||!C.isNativePlatform())return;
+  const P=C.Plugins||{};
+  // Android's file picker filters by MIME type, not extension, and .cbz has none; accept anything and let pick() validate.
+  fileIn.accept='*/*';
+  // Hardware/gesture back: step back through links, then close the book, then leave the app.
+  if(P.App&&P.App.addListener)P.App.addListener('backButton',()=>{
+    if(document.body.classList.contains('reading')){if(backStack.length)goBack();else $('#close').click()}
+    else P.App.exitApp();
+  });
+  // WebView has no Fullscreen API: hide the system status bar instead.
+  if(P.StatusBar){
+    let on=false;
+    const set=async v=>{try{await(v?P.StatusBar.hide():P.StatusBar.show());on=v;$('#fs').textContent=v?'Exit full screen':'Full screen'}catch(e){toast(FSMSG)}};
+    $('#fs').onclick=()=>set(!on);
+    $('#close').addEventListener('click',()=>{if(on)set(false)});
+  }
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,27 @@
+{
+  "name": "ri-da",
+  "version": "1.0.0",
+  "private": true,
+  "description": "ri-da - a CBZ / EPUB / PDF reader (Android app built with Capacitor)",
+  "scripts": {
+    "web": "node build-web.mjs",
+    "android:setup": "node android-setup.mjs",
+    "android:apk": "node android-setup.mjs && cd android && ./gradlew assembleDebug",
+    "android:open": "node android-setup.mjs && npx cap open android"
+  },
+  "dependencies": {
+    "@capacitor/android": "^7.0.0",
+    "@capacitor/app": "^7.0.0",
+    "@capacitor/core": "^7.0.0",
+    "@capacitor/splash-screen": "^7.0.0",
+    "@capacitor/status-bar": "^7.0.0",
+    "@fontsource/noto-serif-jp": "^5.0.0",
+    "@fontsource/source-serif-4": "^5.0.0",
+    "jszip": "3.10.1",
+    "pdfjs-dist": "3.11.174"
+  },
+  "devDependencies": {
+    "@capacitor/assets": "^3.0.5",
+    "@capacitor/cli": "^7.0.0"
+  }
+}

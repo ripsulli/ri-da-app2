@@ -1,0 +1,19 @@
+{
+  "appId": "com.ripsulli.rida",
+  "appName": "ri-da",
+  "webDir": "www",
+  "backgroundColor": "#670a36",
+  "android": {
+    "adjustMarginsForEdgeToEdge": "force"
+  },
+  "plugins": {
+    "SplashScreen": {
+      "launchAutoHide": true,
+      "backgroundColor": "#670a36"
+    },
+    "StatusBar": {
+      "style": "DARK",
+      "backgroundColor": "#670a36"
+    }
+  }
+}
