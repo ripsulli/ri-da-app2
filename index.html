@@ -32,6 +32,17 @@ main{display:flex;flex-direction:column;align-items:center;justify-content:cente
 #go{border:0;background:var(--accent);color:#3a0220;font-weight:600;letter-spacing:.14em;font-size:clamp(1.1rem,3.4vw,1.5rem);padding:.7rem 2.2rem}
 #go:disabled{background:var(--muted);color:rgba(255,232,239,.55);cursor:not-allowed}
 
+#home main{overflow-y:auto;justify-content:safe center}
+#recent{width:min(92vw,640px);flex:0 1 auto;min-height:0;display:flex;flex-direction:column}
+#recent[hidden]{display:none}
+#rhead{margin:0 0 .2rem;font-style:italic;color:var(--dim);font-size:.95rem;text-align:center}
+#rlist{list-style:none;margin:0;padding:0;overflow-y:auto;max-height:24dvh}
+#rlist li{display:flex;align-items:stretch;border-bottom:1px solid rgba(240,174,197,.3)}
+.rbook{flex:1;min-width:0;text-align:left;background:none;border:0;padding:.4rem .3rem}
+.rbook b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
+.rbook small{color:var(--dim)}
+.rdel{background:none;border:0;padding:0 .8rem;color:var(--dim);font-size:1.1rem}
+
 /* ---------- Reader ---------- */
 #reader{position:fixed;inset:0;background:var(--deep);display:none;z-index:10}
 body.reading #reader{display:block}
@@ -73,11 +84,12 @@ body.nochrome #bottom{transform:translateY(100%)}
     <h1 class="kanji" lang="ja">読書</h1>
     <p class="romaji">rī. dā.</p>
     <div id="drop" role="button" tabindex="0" aria-label="Choose a CBZ, EPUB or PDF file">
-      <strong id="dropMain">Drop a .cbz, .epub or .pdf</strong>
-      <small id="dropSub">or tap to choose a file</small>
+      <strong id="dropMain">Choose a .cbz, .epub, or .pdf</strong>
+      <small id="dropSub">from your phone</small>
     </div>
     <p id="err" role="alert"></p>
     <button id="go" disabled>Open</button>
+    <div id="recent" hidden><p id="rhead">Continue reading</p><ul id="rlist"></ul></div>
     <input id="file" type="file" accept=".cbz,.epub,.pdf,.zip,application/pdf,application/epub+zip,application/vnd.comicbook+zip" hidden>
   </main>
 </section>
@@ -131,7 +143,7 @@ addEventListener('drop',e=>pick(e.dataTransfer.files[0]));
 go.onclick=async()=>{
   if(!picked)return;
   go.disabled=true;go.textContent='Opening…';err.textContent='';
-  try{await openFile(picked)}
+  try{const id=bookId(picked),rec=await getBook(id);await openFile(picked,rec||undefined,id);if(!rec)saveBook(picked,id)}
   catch(e){err.textContent='Couldn’t open that file. It may be damaged or not a valid archive.';console.error(e)}
   go.textContent='Open';go.disabled=false;
 };
@@ -143,7 +155,7 @@ function resolve(base,h){
   return out.join('/');
 }
 const dirOf=p=>p.includes('/')?p.replace(/[^/]*$/,''):'';
-async function openFile(f){
+async function openFile(f,resume,id){
   const isPdf=/\.pdf$/i.test(f.name);
   pdfDoc=null;
   if(isPdf){
@@ -170,10 +182,12 @@ async function openFile(f){
   }
   if(!pages.length)throw new Error('empty');
   $('#title').textContent=title;
-  cur=0;cache=new Map();
+  cur=resume?Math.max(0,Math.min(pages.length-1,resume.page||0)):0;cache=new Map();curId=id||bookId(f);
+  if(resume){mode=resume.mode||'page';rtl=!!resume.rtl;$('#dir').textContent=rtl?'R→L':'L→R';$('#slider').style.direction=rtl?'rtl':'ltr'}
   document.body.classList.add('reading');document.body.classList.remove('nochrome');
   $('#slider').max=pages.length;
   render();
+  if(resume&&resume.off&&mode==='page')setTimeout(()=>{sc.scrollTop=resume.off},400);
 }
 function blobUrl(path){
   if(!cache.has(path)){
@@ -254,6 +268,7 @@ async function showPage(i){
   if(pages[i+1]&&pages[i+1].kind==='img')blobUrl(pages[i+1].path);
 }
 function ui(){
+  saveSoon();
   $('#slider').value=cur+1;$('#count').textContent=(cur+1)+' / '+pages.length;
 }
 function go_(n){
@@ -280,6 +295,7 @@ $('#mode').onclick=()=>{mode=mode==='page'?'scroll':'page';render()};
 $('#dir').onclick=()=>{rtl=!rtl;$('#dir').textContent=rtl?'R→L':'L→R';$('#slider').style.direction=rtl?'rtl':'ltr'};
 $('#close').onclick=()=>{
   if(document.fullscreenElement)document.exitFullscreen();
+  saveProgress().then(refreshRecent);curId=null;
   document.body.classList.remove('reading');
   backStack=[];updBack();
   stage.innerHTML='';cache.forEach(p=>p.then(u=>u&&URL.revokeObjectURL(u)));cache=new Map();zip=null;pages=[];if(pdfDoc){pdfDoc.destroy();pdfDoc=null}
@@ -360,13 +376,62 @@ addEventListener('keydown',e=>{
   else if(mode==='page'&&(e.key===' '||e.key==='PageDown')&&sc.scrollTop+sc.clientHeight>=sc.scrollHeight-4){e.preventDefault();step(1)}
 });
 
+/* ---------- recent books: last 6, with reading position (stored on this device only) ---------- */
+const MAX_RECENT=6;
+let curId=null,saveT=null;
+const idb=new Promise(res=>{try{const r=indexedDB.open('ri-da',1);r.onupgradeneeded=()=>r.result.createObjectStore('books',{keyPath:'id'});r.onsuccess=()=>res(r.result);r.onerror=()=>res(null)}catch(e){res(null)}});
+async function tx(m,fn){
+  const db=await idb;if(!db)return null;
+  return new Promise(res=>{try{
+    const t=db.transaction('books',m),r=fn(t.objectStore('books'));
+    t.oncomplete=()=>res(r&&r.result!==undefined?r.result:true);t.onerror=t.onabort=()=>res(null);
+  }catch(e){res(null)}});
+}
+const bookId=f=>f.name+'|'+f.size+'|'+f.lastModified;
+const getBook=id=>tx('readonly',s=>s.get(id)).then(r=>r&&r!==true?r:null);
+function saveBook(f,id){
+  const rec={id,name:f.name,blob:f,title:$('#title').textContent||f.name,page:cur,total:pages.length,off:0,mode,rtl,time:Date.now()};
+  return tx('readwrite',s=>{s.put(rec);const g=s.getAll();g.onsuccess=()=>g.result.sort((a,b)=>b.time-a.time).slice(MAX_RECENT).forEach(r=>s.delete(r.id))})
+    .then(r=>{if(r===null)toast('Couldn’t keep this book for later (storage full?)')});
+}
+function saveProgress(){
+  if(!curId||!pages.length)return Promise.resolve();
+  const id=curId,p={page:cur,total:pages.length,off:mode==='page'?Math.round(sc.scrollTop):0,mode,rtl,time:Date.now()};
+  return tx('readwrite',s=>{const g=s.get(id);g.onsuccess=()=>{if(g.result)s.put({...g.result,...p})}});
+}
+function saveSoon(){clearTimeout(saveT);saveT=setTimeout(saveProgress,600)}
+sc.addEventListener('scroll',saveSoon,{passive:true});
+addEventListener('pagehide',saveProgress);
+document.addEventListener('visibilitychange',()=>{if(document.hidden)saveProgress()});
+async function refreshRecent(){
+  const all=(await tx('readonly',s=>s.getAll()))||[];
+  const list=(all===true?[]:all).sort((a,b)=>b.time-a.time).slice(0,MAX_RECENT),ul=$('#rlist');
+  ul.innerHTML='';$('#recent').hidden=!list.length;
+  list.forEach(r=>{
+    const li=document.createElement('li'),b=document.createElement('button'),d=document.createElement('button');
+    const t=document.createElement('b'),sm=document.createElement('small'),name=r.title||r.name;
+    t.textContent=name;sm.textContent=r.total?'Page '+(r.page+1)+' of '+r.total:'Not started';
+    b.className='rbook';b.append(t,sm);b.onclick=()=>resumeBook(r);
+    d.className='rdel';d.textContent='✕';d.setAttribute('aria-label','Remove '+name+' from recent books');
+    d.onclick=async()=>{await tx('readwrite',s=>s.delete(r.id));refreshRecent()};
+    li.append(b,d);ul.append(li);
+  });
+}
+async function resumeBook(r){
+  err.textContent='';
+  try{await openFile(new File([r.blob],r.name),r,r.id)}
+  catch(e){err.textContent='Couldn’t open that book.';console.error(e)}
+}
+if(navigator.storage&&navigator.storage.persist)navigator.storage.persist().catch(()=>{});
+refreshRecent();
+
 /* ---------- Android (Capacitor) integration: does nothing in a normal browser ---------- */
 (function(){
   const C=window.Capacitor;
   if(!C||!C.isNativePlatform||!C.isNativePlatform())return;
   const P=C.Plugins||{};
-  // Android's file picker filters by MIME type, not extension, and .cbz has none; accept anything and let pick() validate.
-  fileIn.accept='*/*';
+  // Android's picker filters by MIME type, not extension. .cbz usually shows up as zip or 'octet-stream', so those are listed; pick() still checks the extension.
+  fileIn.accept='application/pdf,application/epub+zip,application/vnd.comicbook+zip,application/x-cbz,application/zip,application/x-zip-compressed,application/octet-stream';
   // Hardware/gesture back: step back through links, then close the book, then leave the app.
   if(P.App&&P.App.addListener)P.App.addListener('backButton',()=>{
     if(document.body.classList.contains('reading')){if(backStack.length)goBack();else $('#close').click()}
