@@ -62,7 +62,7 @@ body.scrollmode #stage{justify-content:flex-start}
 .pg.txt [id]{scroll-margin-top:4.5rem}
 .pg.txt h1,.pg.txt h2,.pg.txt h3{line-height:1.25}
 body.scrollmode .pg.txt{border-bottom:1px dashed var(--muted)}
-.bar{position:fixed;left:0;right:0;z-index:12;display:flex;align-items:center;gap:.55rem;background:rgba(74,6,38,.9);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);transition:transform .25s}
+.bar{position:fixed;left:0;right:0;z-index:12;display:flex;align-items:center;gap:.55rem;background:rgba(74,6,38,.96);transition:transform .25s}
 #top{top:0;padding:calc(.5rem + env(safe-area-inset-top,0px)) .8rem .5rem}
 #bottom{bottom:0;padding:.5rem .8rem calc(.5rem + env(safe-area-inset-bottom,0px))}
 body.nochrome #top{transform:translateY(-100%)}
@@ -125,7 +125,7 @@ const $=s=>document.querySelector(s);
 const MIME={jpg:'image/jpeg',jpeg:'image/jpeg',png:'image/png',gif:'image/gif',webp:'image/webp',avif:'image/avif',svg:'image/svg+xml',bmp:'image/bmp'};
 const ext=n=>(n.split('.').pop()||'').toLowerCase();
 const nat=(a,b)=>a.localeCompare(b,undefined,{numeric:true,sensitivity:'base'});
-let pdfDoc=null,zip=null,pages=[],cur=0,mode='page',rtl=false,picked=null,cache=new Map(),token=0,io=null;
+let pdfDoc=null,zip=null,pages=[],cur=0,mode='page',rtl=false,picked=null,cache=new Map(),imgs=new Map(),pdfPages=new Map(),token=0,io=null;
 
 
 /* ---------- import ---------- */
@@ -185,7 +185,7 @@ async function openFile(f,resume,id){
   }
   if(!pages.length)throw new Error('empty');
   $('#title').textContent=title;
-  cur=resume?Math.max(0,Math.min(pages.length-1,resume.page||0)):0;cache=new Map();curId=id||bookId(f);
+  cur=resume?Math.max(0,Math.min(pages.length-1,resume.page||0)):0;cache=new Map();imgs=new Map();pdfPages=new Map();curId=id||bookId(f);
   if(resume){mode=resume.mode||'page';rtl=!!resume.rtl;$('#dir').textContent=rtl?'R→L':'L→R';$('#slider').style.direction=rtl?'rtl':'ltr'}
   document.body.classList.add('reading');document.body.classList.remove('nochrome');
   $('#slider').max=pages.length;
@@ -196,23 +196,33 @@ function blobUrl(path){
   if(!cache.has(path)){
     let f=zip.file(path);
     if(!f){try{f=zip.file(decodeURIComponent(path))}catch(e){}}
-    cache.set(path,f?f.async('blob').then(b=>URL.createObjectURL(new Blob([b],{type:MIME[ext(path)]||'application/octet-stream'}))):Promise.resolve(''));
+    cache.set(path,f?f.async('blob').then(b=>URL.createObjectURL(b.slice(0,b.size,MIME[ext(path)]||'application/octet-stream'))):Promise.resolve(''));
   }
   return cache.get(path);
+}
+function imgFor(path){
+  if(!imgs.has(path))imgs.set(path,blobUrl(path).then(async u=>{const im=new Image();im.decoding='async';im.src=u;try{await im.decode()}catch(e){}return im}));
+  return imgs.get(path);
+}
+async function buildPdf(i){
+  const pg=await pdfDoc.getPage(pages[i].n),w=Math.min(Math.max(sc.clientWidth,320),1600),dpr=Math.min(devicePixelRatio||1,2);
+  const vp=pg.getViewport({scale:w/pg.getViewport({scale:1}).width*dpr});
+  const c=document.createElement('canvas');c.width=vp.width;c.height=vp.height;c.style.width='100%';c.style.height='auto';
+  await pg.render({canvasContext:c.getContext('2d'),viewport:vp}).promise;return c;
+}
+function pdfFor(i){
+  if(mode!=='page')return buildPdf(i);          // scroll mode: don't hold every page in memory
+  if(!pdfPages.has(i))pdfPages.set(i,buildPdf(i));
+  return pdfPages.get(i);
 }
 const fill=(el,i)=>el._p||(el._p=fill0(el,i));
 async function fill0(el,i){
   const p=pages[i];
   if(p.kind==='pdf'){
-    const pg=await pdfDoc.getPage(p.n),w=Math.min(Math.max(sc.clientWidth,320),1600),dpr=Math.min(devicePixelRatio||1,2);
-    const vp=pg.getViewport({scale:w/pg.getViewport({scale:1}).width*dpr});
-    const c=document.createElement('canvas');c.width=vp.width;c.height=vp.height;c.style.width='100%';c.style.height='auto';
-    el.append(c);el.classList.remove('empty');
-    await pg.render({canvasContext:c.getContext('2d'),viewport:vp}).promise;return;
+    el.append(await pdfFor(i));el.classList.remove('empty');return;
   }
   if(p.kind==='img'){
-    const im=new Image();im.alt='Page '+(i+1);im.decoding='async';
-    im.src=await blobUrl(p.path);el.append(im);el.classList.remove('empty');return;
+    const im=await imgFor(p.path);im.alt='Page '+(i+1);el.append(im);el.classList.remove('empty');return;
   }
   const f=zip.file(p.path);if(!f){el.textContent='Missing chapter.';return}
   const txt=await f.async('text'),dp=new DOMParser();
@@ -263,12 +273,22 @@ function render(){
   ui();
 }
 async function showPage(i){
-  const t=token;stage.innerHTML='';
-  const d=document.createElement('div');d.className='pg empty';d.dataset.i=i;stage.append(d);
-  sc.scrollTop=0;
-  await fill(d,i);
+  const t=token;
+  const d=document.createElement('div');d.className='pg empty';d.dataset.i=i;
+  await fill(d,i);                              // the current page stays on screen while this loads
   if(t!==token)return;
-  if(pages[i+1]&&pages[i+1].kind==='img')blobUrl(pages[i+1].path);
+  stage.replaceChildren(d);sc.scrollTop=0;
+  // warm up the neighbours so the next tap is instant, and free pages that are far away
+  const kind=pages[i].kind;
+  if(kind==='img'||kind==='pdf'){
+    for(const k of [i+1,i-1]){
+      const q=pages[k];if(!q)continue;
+      if(kind==='img')imgFor(q.path);else pdfFor(k).catch(()=>{});
+    }
+    const keep=new Set();for(let k=i-2;k<=i+3;k++)if(pages[k]&&pages[k].path)keep.add(pages[k].path);
+    if(kind==='img')cache.forEach((pr,k)=>{if(!keep.has(k)){cache.delete(k);imgs.delete(k);pr.then(u=>u&&URL.revokeObjectURL(u))}});
+    else pdfPages.forEach((_,k)=>{if(Math.abs(k-i)>1)pdfPages.delete(k)});
+  }
 }
 function ui(){
   saveSoon();
@@ -285,8 +305,9 @@ sc.addEventListener('scroll',()=>{
   if(mode!=='scroll'||tick)return;tick=true;
   requestAnimationFrame(()=>{
     tick=false;const line=sc.getBoundingClientRect().top+sc.clientHeight*.35;
-    const kids=stage.children;
-    for(let i=0;i<kids.length;i++){if(kids[i].getBoundingClientRect().bottom>line){if(i!==cur){cur=i;ui()}break}}
+    const kids=stage.children;let lo=0,hi=kids.length-1;
+    while(lo<hi){const mid=(lo+hi)>>1;if(kids[mid].getBoundingClientRect().bottom>line)hi=mid;else lo=mid+1}
+    if(lo!==cur){cur=lo;ui()}
   });
 });
 
@@ -301,7 +322,7 @@ $('#close').onclick=()=>{
   saveProgress().then(refreshRecent);curId=null;
   document.body.classList.remove('reading');
   backStack=[];updBack();
-  stage.innerHTML='';cache.forEach(p=>p.then(u=>u&&URL.revokeObjectURL(u)));cache=new Map();zip=null;pages=[];if(pdfDoc){pdfDoc.destroy();pdfDoc=null}
+  stage.innerHTML='';cache.forEach(p=>p.then(u=>u&&URL.revokeObjectURL(u)));cache=new Map();imgs=new Map();pdfPages=new Map();zip=null;pages=[];if(pdfDoc){pdfDoc.destroy();pdfDoc=null}
 };
 /* internal links: chapters, footnotes, back-references */
 function jumpFrag(frag){
@@ -379,9 +400,12 @@ addEventListener('keydown',e=>{
   else if(mode==='page'&&(e.key===' '||e.key==='PageDown')&&sc.scrollTop+sc.clientHeight>=sc.scrollHeight-4){e.preventDefault();step(1)}
 });
 
-/* ---------- recent books: last 6, with reading position (stored on this device only) ---------- */
-const MAX_RECENT=6;
-let curId=null,saveT=null;
+/* ---------- recent books: last 6 + reading position ----------
+   List/progress = tiny JSON in localStorage (instant). The book file is copied into IndexedDB once. */
+const MAX_RECENT=6,LS='ri-da-recent';
+let curId=null,saveT=null,meta=null;
+try{meta=JSON.parse(localStorage.getItem(LS))}catch(e){}
+const storeMeta=()=>{try{localStorage.setItem(LS,JSON.stringify(meta))}catch(e){}};
 const idb=new Promise(res=>{try{const r=indexedDB.open('ri-da',1);r.onupgradeneeded=()=>r.result.createObjectStore('books',{keyPath:'id'});r.onsuccess=()=>res(r.result);r.onerror=()=>res(null)}catch(e){res(null)}});
 async function tx(m,fn){
   const db=await idb;if(!db)return null;
@@ -391,24 +415,34 @@ async function tx(m,fn){
   }catch(e){res(null)}});
 }
 const bookId=f=>f.name+'|'+f.size+'|'+f.lastModified;
-const getBook=id=>tx('readonly',s=>s.get(id)).then(r=>r&&r!==true?r:null);
+const getBook=id=>(meta||[]).find(r=>r.id===id)||null;
 function saveBook(f,id){
-  const rec={id,name:f.name,blob:f,title:$('#title').textContent||f.name,page:cur,total:pages.length,off:0,mode,rtl,time:Date.now()};
-  return tx('readwrite',s=>{s.put(rec);const g=s.getAll();g.onsuccess=()=>g.result.sort((a,b)=>b.time-a.time).slice(MAX_RECENT).forEach(r=>s.delete(r.id))})
-    .then(r=>{if(r===null)toast('Couldn’t keep this book for later (storage full?)')});
+  meta=(meta||[]).filter(r=>r.id!==id);
+  meta.unshift({id,name:f.name,title:$('#title').textContent||f.name,page:cur,total:pages.length,off:0,mode,rtl,time:Date.now()});
+  const gone=meta.splice(MAX_RECENT);storeMeta();
+  gone.forEach(r=>tx('readwrite',s=>s.delete(r.id)));
+  // copy the file a moment later so it doesn't compete with the first pages loading
+  // (but always before the book is closed or the app goes to the background)
+  pendingBlob={id,f};setTimeout(flushBlob,1500);
+}
+let pendingBlob=null;
+async function flushBlob(){
+  const j=pendingBlob;if(!j)return;pendingBlob=null;
+  const ok=await tx('readwrite',s=>s.put({id:j.id,name:j.f.name,blob:j.f}));
+  if(ok===null){meta=(meta||[]).filter(r=>r.id!==j.id);storeMeta();refreshRecent();toast('Couldn’t keep this book for later (storage full?)')}
 }
 function saveProgress(){
-  if(!curId||!pages.length)return Promise.resolve();
-  const id=curId,p={page:cur,total:pages.length,off:mode==='page'?Math.round(sc.scrollTop):0,mode,rtl,time:Date.now()};
-  return tx('readwrite',s=>{const g=s.get(id);g.onsuccess=()=>{if(g.result)s.put({...g.result,...p})}});
+  flushBlob();
+  const r=curId&&pages.length&&getBook(curId);
+  if(r){Object.assign(r,{page:cur,total:pages.length,off:mode==='page'?Math.round(sc.scrollTop):0,mode,rtl,time:Date.now()});storeMeta()}
+  return Promise.resolve();
 }
 function saveSoon(){clearTimeout(saveT);saveT=setTimeout(saveProgress,600)}
 sc.addEventListener('scroll',saveSoon,{passive:true});
 addEventListener('pagehide',saveProgress);
 document.addEventListener('visibilitychange',()=>{if(document.hidden)saveProgress()});
-async function refreshRecent(){
-  const all=(await tx('readonly',s=>s.getAll()))||[];
-  const list=(all===true?[]:all).sort((a,b)=>b.time-a.time).slice(0,MAX_RECENT),ul=$('#rlist');
+function refreshRecent(){
+  const list=(meta||[]).slice().sort((a,b)=>b.time-a.time).slice(0,MAX_RECENT),ul=$('#rlist');
   ul.innerHTML='';$('#recent').hidden=!list.length;
   list.forEach(r=>{
     const li=document.createElement('li'),b=document.createElement('button'),d=document.createElement('button');
@@ -417,20 +451,31 @@ async function refreshRecent(){
     const bar=document.createElement('span');bar.className='rbar';bar.style.width=(r.total?Math.round((r.page+1)/r.total*100):0)+'%';
     b.className='rbook';b.append(t,sm,bar);b.onclick=()=>resumeBook(r);
     d.className='rdel';d.textContent='×';d.setAttribute('aria-label','Remove '+name+' from recent books');
-    d.onclick=async()=>{await tx('readwrite',s=>s.delete(r.id));refreshRecent()};
+    d.onclick=()=>{meta=meta.filter(x=>x.id!==r.id);storeMeta();tx('readwrite',s=>s.delete(r.id));refreshRecent()};
     li.append(b,d);ul.append(li);
   });
 }
 async function resumeBook(r){
   err.textContent='';
-  try{await openFile(new File([r.blob],r.name),r,r.id)}
-  catch(e){err.textContent='Couldn’t open that book.';console.error(e)}
+  try{
+    const rec=await tx('readonly',s=>s.get(r.id));
+    if(!rec||!rec.blob){meta=meta.filter(x=>x.id!==r.id);storeMeta();refreshRecent();err.textContent='That book’s saved copy is missing. Choose the file again.';return}
+    await openFile(new File([rec.blob],rec.name),r,r.id);
+  }catch(e){err.textContent='Couldn’t open that book.';console.error(e)}
+}
+async function initRecent(){
+  refreshRecent();                       // instant, from localStorage
+  if(meta===null){                       // first run of this version: pick up books saved by the previous version
+    meta=[];const all=await tx('readonly',s=>s.getAll());
+    if(Array.isArray(all)){meta=all.map(({blob,...m})=>m).sort((a,b)=>b.time-a.time).slice(0,MAX_RECENT)}
+    storeMeta();refreshRecent();
+  }
 }
 addEventListener('contextmenu',e=>e.preventDefault());
 addEventListener('selectstart',e=>e.preventDefault());
 addEventListener('dragstart',e=>e.preventDefault());
 if(navigator.storage&&navigator.storage.persist)navigator.storage.persist().catch(()=>{});
-refreshRecent();
+initRecent();
 
 /* ---------- Android (Capacitor) integration: does nothing in a normal browser ---------- */
 (function(){
